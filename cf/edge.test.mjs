@@ -74,27 +74,39 @@ test("image fallback refuses other hosts, protocol-relative paths and non-images
 	assert.equal(await originalImage(`${SITE}/_next/image?url=%2Fx.png`, missing, never), null);
 });
 
-test("API trailing slashes redirect 308 to the path without them, query kept", () => {
+test("API and build-file trailing slashes redirect 308 to the path without them, query kept", async () => {
 	const r = earlyResponse(`${SITE}/api/certificates/1234567/?x=1`);
 	assert.equal(r.status, 308);
 	assert.equal(r.headers.get("location"), "/api/certificates/1234567?x=1");
+	assert.equal(r.headers.get("refresh"), "0;url=/api/certificates/1234567?x=1");
+	assert.equal(await r.text(), "/api/certificates/1234567?x=1");
 	assert.equal(earlyResponse(`${SITE}/api/`).headers.get("location"), "/api");
 	assert.equal(earlyResponse(`${SITE}/api/pdf/?1234567`).headers.get("location"), "/api/pdf?1234567");
+	assert.equal(earlyResponse(`${SITE}/api/%FF/`).headers.get("location"), "/api/%FF");
+	assert.equal(earlyResponse(`${SITE}/_next/static/chunks/a.js/`).headers.get("location"), "/_next/static/chunks/a.js");
 });
 
-test("malformed percent-encoding in an API path is a 400", () => {
-	assert.equal(earlyResponse(`${SITE}/api/certificates/%`).status, 400);
+test("malformed percent-encoding in a certificate path is a 400; other API paths go to Next.js", () => {
+	const r = earlyResponse(`${SITE}/api/certificates/%`);
+	assert.equal(r.status, 400);
+	assert.match(r.headers.get("cache-control"), /no-store/);
 	assert.equal(earlyResponse(`${SITE}/api/certificates/%E0%A4%A`).status, 400);
+	assert.equal(earlyResponse(`${SITE}/api/certificates/1234567%FF`).status, 400);
+	assert.equal(earlyResponse(`${SITE}/api/x%C0%AF`), null);
+	assert.equal(earlyResponse(`${SITE}/api/send-contact-info%FF`), null);
 });
 
-test("missing build files get a plain 404", async () => {
+test("missing build files get a plain no-store 404, unless they name a deployment", async () => {
 	const r = earlyResponse(`${SITE}/_next/static/chunks/nope.js`);
 	assert.equal(r.status, 404);
 	assert.equal(await r.text(), "Not Found");
+	assert.match(r.headers.get("cache-control"), /no-store/);
+	assert.equal(earlyResponse(`${SITE}/_next/static/chunks/nope.js?dpl=abc`), null);
+	assert.equal(earlyResponse(`${SITE}/_next/static/chunks/nope.js`, new Headers({ "x-deployment-id": "abc" })), null);
 });
 
 test("everything else reaches Next.js", () => {
-	for (const p of ["/", "/contact", "/contact/", "/api/certificates/1234567", "/api/pdf?1234567", "/api/certificates/%20", "/apiary/", "//api/x/", "/_next/image?url=%2Fx.png&w=64"]) {
+	for (const p of ["/", "/contact", "/contact/", "/api", "/api/certificates/1234567", "/api/pdf?1234567", "/api/certificates/%20", "/apiary/", "//api/x/", "/_next/image?url=%2Fx.png&w=64"]) {
 		assert.equal(earlyResponse(SITE + p), null, p);
 	}
 });
@@ -110,12 +122,14 @@ test("optimised images get the Cache-Control Next.js sends; others keep theirs",
 	assert.equal(error.headers.get("cache-control"), null);
 });
 
-test("Next-Url is removed from Vary; other values stay", () => {
+test("Next-Url is removed from Vary and Accept-Encoding added; other values stay", () => {
 	const v = "RSC, Next-Router-State-Tree, Next-Router-Prefetch, Next-Router-Segment-Prefetch, Next-Url";
 	const a = finishResponse(new Response("x", { headers: { vary: v } }), `${SITE}/`, {});
-	assert.equal(a.headers.get("vary"), "RSC, Next-Router-State-Tree, Next-Router-Prefetch, Next-Router-Segment-Prefetch");
+	assert.equal(a.headers.get("vary"), "RSC, Next-Router-State-Tree, Next-Router-Prefetch, Next-Router-Segment-Prefetch, Accept-Encoding");
 	const b = finishResponse(new Response("x", { headers: { vary: "Next-Url" } }), `${SITE}/`, {});
 	assert.equal(b.headers.get("vary"), null);
 	const c = new Response("x", { headers: { vary: "Accept-Encoding" } });
 	assert.equal(finishResponse(c, `${SITE}/`, {}), c);
+	const d = finishResponse(new Response("x", { headers: { vary: "RSC" } }), `${SITE}/`, {});
+	assert.equal(d.headers.get("vary"), "RSC, Accept-Encoding");
 });

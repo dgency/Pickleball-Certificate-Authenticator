@@ -9,8 +9,8 @@
 //  3. tell search engines not to index the workers.dev review copy, and match the headers
 //     DigitalOcean's Next.js server sends (private API responses, cached optimised images,
 //     no Next-Url in Vary);
-//  4. answer a few requests the way DigitalOcean does (API trailing slash, malformed API
-//     paths, missing build files) before Next.js sees them;
+//  4. answer a few requests the way DigitalOcean does (trailing slashes on API and build
+//     paths, malformed certificate paths, missing build files) before Next.js sees them;
 //  5. serve the original image if next/image optimisation fails, instead of an error.
 // The helpers live in cf/edge.mjs (tested by cf/edge.test.mjs).
 import yogaWasm from "./yoga.wasm";
@@ -37,7 +37,7 @@ export default {
 			assets = env.ASSETS;
 			siteOrigin = new URL(env.BASE_URL).origin;
 		}
-		const early = earlyResponse(request.url);
+		const early = earlyResponse(request.url, request.headers);
 		if (early) return finishResponse(early, request.url, env);
 		const isImage = new URL(request.url).pathname === "/_next/image";
 		let response;

@@ -93,6 +93,11 @@ export function verifyBuild() {
 		check(existsSync(join(out, "assets", p)), `assets/${p} missing`);
 	}
 
+	// 8. cf/edge.mjs drops Next-Url from Vary, which is only correct while the app has no
+	//    intercepting or parallel routes. Fail if one is ever added.
+	const special = walk(join(root, "src", "app"), true).filter((d) => /^(\(\.{1,3}\)|@)/.test(d.split(sep).pop()));
+	check(special.length === 0, `intercepting or parallel routes found (update cf/edge.mjs Vary handling): ${special.map((d) => relative(root, d)).join(", ")}`);
+
 	return { problems, stamp, hash: problems.length ? null : buildHash(files) };
 }
 
@@ -113,12 +118,13 @@ function buildHash(files) {
 	return hash.digest("hex");
 }
 
-function walk(dir) {
+// Every file under dir, or with dirs = true every folder.
+function walk(dir, dirs = false) {
 	const result = [];
 	for (const name of readdirSync(dir)) {
 		const p = join(dir, name);
-		if (statSync(p).isDirectory()) result.push(...walk(p));
-		else result.push(p);
+		if (statSync(p).isDirectory()) result.push(...(dirs ? [p] : []), ...walk(p, dirs));
+		else if (!dirs) result.push(p);
 	}
 	return result;
 }
