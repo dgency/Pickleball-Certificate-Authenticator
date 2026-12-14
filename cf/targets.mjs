@@ -20,3 +20,7 @@ export const ENV_TARGET = {
 	preprod: "production",
 	production: "production",
 };
+
+// The DigitalOcean app's own address. It keeps serving the site whatever happens to the
+// custom domain, so the rollback proxy (cf/rollback/proxy.js) forwards to it.
+export const DIGITALOCEAN_ORIGIN = "https://pickleball-certificate-app-tv8rt.ondigitalocean.app";

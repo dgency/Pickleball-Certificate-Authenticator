@@ -83,11 +83,19 @@ export function verifyBuild(target) {
 		"assets/_headers with /_next/static immutable caching is missing",
 	);
 
-	// 6. No values from .env files baked into the Worker
+	// 6. No values from .env files baked into the Worker: next-env.mjs must be the empty template
 	const nextEnv = join(out, "cloudflare", "next-env.mjs");
-	if (existsSync(nextEnv)) {
-		check(!/EMAIL_|SECRET|PASSWORD|TOKEN/i.test(textOf(nextEnv)), "next-env.mjs contains environment values; remove .env files and rebuild");
-	}
+	const emptyEnv = ["production", "development", "test"].map((m) => `export const ${m} = {};`).join("\n");
+	check(
+		existsSync(nextEnv) && textOf(nextEnv).replace(/\r/g, "").trim() === emptyEnv,
+		"next-env.mjs is not the empty template (values from a .env file?); remove .env files and rebuild",
+	);
+
+	// 6b. next/font preload data (cf/prepare.mjs step 3); without it pages lose the font
+	//     preload and size-adjust tags that DigitalOcean serves.
+	const fontManifest = join(out, "server-functions", "default", ".next", "server", "next-font-manifest.json");
+	const fonts = existsSync(fontManifest) ? JSON.parse(textOf(fontManifest)) : {};
+	check(Object.keys(fonts.app ?? {}).length > 0, "next-font-manifest.json is empty (font preload missing); run cf/prepare.mjs and rebuild");
 
 	// 7. Every PDF asset that cf/worker.js serves from ASSETS exists
 	for (const p of ["fonts/Barlow-Bold.ttf", "fonts/Roboto-Regular.ttf", "certificates-bg.jpg", "certificatelogo.png", "check.png"]) {
@@ -97,11 +105,12 @@ export function verifyBuild(target) {
 	return { problems, stamp, hash: problems.length ? null : buildHash(files) };
 }
 
-// SHA-256 over every file of the build (path and bytes), plus the wrapper and wasm.
+// SHA-256 over every file of the build (path and bytes), plus the wrapper, its helpers, the
+// wasm and wrangler.jsonc (bindings and variables are part of what gets deployed).
 // The stamp is left out so the same bytes give the same hash.
 function buildHash(files) {
 	const hash = createHash("sha256");
-	const all = [...files.filter((f) => !f.endsWith("cf-target.json")), join(root, "cf", "worker.js"), join(root, "cf", "yoga.wasm")]
+	const all = [...files.filter((f) => !f.endsWith("cf-target.json")), ...["cf/worker.js", "cf/edge.mjs", "cf/yoga.wasm", "wrangler.jsonc"].map((f) => join(root, f))]
 		.map((f) => [relative(root, f).split(sep).join("/"), f])
 		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 	for (const [name, f] of all) {

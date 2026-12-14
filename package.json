@@ -16,6 +16,9 @@
     "cf:deploy:preprod": "node cf/deploy.mjs preprod",
     "cf:deploy:production": "node cf/deploy.mjs production",
     "cf:cutover": "node cf/deploy.mjs production --cutover",
+    "cf:rollback:rehearse": "node cf/rollback.mjs preprod",
+    "cf:rollback": "node cf/rollback.mjs production",
+    "cf:test": "node --test cf/edge.test.mjs",
     "cf:smoke": "node cf/smoke-test.mjs"
   },
   "dependencies": {

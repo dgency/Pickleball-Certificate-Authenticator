@@ -7,7 +7,7 @@
 // NEXT_PUBLIC_API_URL is set from cf/targets.mjs; BASE_URL is a runtime var in wrangler.jsonc.
 // The build ends by running cf/verify-build.mjs, which refuses a mismatched build.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { TARGETS } from "./targets.mjs";
@@ -27,7 +27,8 @@ function run(command, args, env) {
 
 function git(args) {
 	const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
-	return result.status === 0 ? result.stdout.trim() : "";
+	if (result.status !== 0) fail(`git ${args.join(" ")} failed; the build stamp needs git`);
+	return result.stdout.trim();
 }
 
 if (!TARGETS[target]) fail(`usage: node cf/build.mjs <${Object.keys(TARGETS).join("|")}>`);
@@ -41,8 +42,9 @@ if (!/^[A-Za-z0-9_-]{40}$/.test(siteKey)) {
 // Next.js reads .env files during the build and OpenNext copies their values into the
 // Worker bundle (.open-next/cloudflare/next-env.mjs). Refuse to build with any present,
 // so a secret in a local .env file can never be deployed inside the code.
-for (const name of [".env", ".env.local", ".env.production", ".env.production.local"]) {
-	if (existsSync(join(root, name))) fail(`${name} exists; move it away before a Cloudflare build`);
+// (It reads .env, .env.local and .env.<mode>[.local] for production, development and test.)
+for (const name of readdirSync(root)) {
+	if (name.startsWith(".env") && name !== ".env.example") fail(`${name} exists; move it away before a Cloudflare build`);
 }
 
 const env = { ...process.env, NEXT_PUBLIC_API_URL: origin, NEXT_TELEMETRY_DISABLED: "1" };
@@ -62,7 +64,8 @@ const ours = readFileSync(join(root, "cf/_headers"), "utf8");
 if (existsSync(headersTarget)) appendFileSync(headersTarget, `\n${ours}`);
 else copyFileSync(join(root, "cf/_headers"), headersTarget);
 
-const status = git(["status", "--porcelain", "--untracked-files=no"]);
+// Uncommitted or untracked (not ignored) files mean the build is not exactly a commit.
+const status = git(["status", "--porcelain", "--untracked-files=all"]);
 writeFileSync(
 	join(root, ".open-next/cf-target.json"),
 	JSON.stringify({ target, origin, commit: git(["rev-parse", "HEAD"]), uncommittedChanges: status !== "" }, null, 2),

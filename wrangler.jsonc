@@ -4,13 +4,15 @@
 	//   staging    (top level)       npm run cf:build:staging    then npm run cf:deploy:staging
 	//   preprod    (env "preprod")    npm run cf:build:production then npm run cf:deploy:preprod
 	//   production (env "production") npm run cf:build:production then npm run cf:deploy:production
-	// Named environments do NOT inherit vars, services, images, limits or routes, so each
-	// block below repeats them.
+	// Named environments do NOT inherit vars, services or images, so each block repeats
+	// them. They DO inherit main, compatibility settings, assets, observability, limits,
+	// workers_dev, preview_urls and routes from the top level, so every environment sets
+	// its own "routes": [] to keep a future top-level route from reaching it.
 	//
-	// Production has no "routes" on purpose: deploying it uploads code only. The domain is
+	// Production lists no routes on purpose: deploying it uploads code only. The domain is
 	// attached once, at cutover, by `npm run cf:cutover` (see migration/CUTOVER-RUNBOOK.md).
 	// Wrangler leaves an attached custom domain alone when the config lists none, so later
-	// production deploys do not touch DNS.
+	// production deploys (and `wrangler rollback`) do not touch DNS.
 	"name": "pickleball-certificate-staging",
 	"main": "cf/worker.js",
 	"compatibility_date": "2026-11-01",
@@ -19,6 +21,10 @@
 	// Cloudflare's front door like a visitor's request, never to a (non-existent) origin.
 	// The PDF's own fonts and images are served from ASSETS instead (cf/worker.js).
 	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+	// Staging: only its workers.dev URL, no per-version preview URLs.
+	"workers_dev": true,
+	"preview_urls": false,
+	"routes": [],
 	"assets": {
 		"directory": ".open-next/assets",
 		"binding": "ASSETS"
@@ -50,6 +56,7 @@
 		// the browser blocks cross-origin, so it cannot send real messages by accident.
 		"preprod": {
 			"name": "pickleball-certificate-preprod",
+			"routes": [],
 			"workers_dev": true,
 			"preview_urls": false,
 			"services": [
@@ -78,6 +85,7 @@
 		// so the zone's security rules always apply.
 		"production": {
 			"name": "pickleball-certificate-production",
+			"routes": [],
 			"workers_dev": false,
 			"preview_urls": false,
 			"services": [

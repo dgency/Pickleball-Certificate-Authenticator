@@ -1,53 +1,31 @@
 // Cloudflare Worker entry for every environment (staging, preprod, production).
-// It wraps the OpenNext worker for three reasons:
+// It wraps the OpenNext worker to:
 //  1. hand yoga-layout (used by @react-pdf for /api/pdf) a precompiled WebAssembly module,
 //     because Workers forbid compiling WASM at runtime (see cf/prepare.mjs);
 //  2. serve the PDF's own fonts and images from the bundled static assets: the PDF route
 //     fetches them from BASE_URL, i.e. from this same site. Without this, each PDF makes
 //     five public requests back into its own zone, which then pass through the zone's
 //     WAF, rate limiting and DNS like any visitor. The files and bytes are the same;
-//  3. tell search engines not to index non-production copies: any *.workers.dev host,
-//     and any environment with NOINDEX = "true".
+//  3. tell search engines not to index non-production copies (any *.workers.dev host,
+//     and any environment with NOINDEX = "true"), and mark API responses private, as
+//     DigitalOcean does;
+//  4. serve the original image if next/image optimisation fails, instead of an error.
+// The helpers live in cf/edge.mjs (tested by cf/edge.test.mjs).
 import yogaWasm from "./yoga.wasm";
 import handler from "../.open-next/worker.js";
+import { finishResponse, originalImage, pdfAssetUrl } from "./edge.mjs";
 
 globalThis.__YOGA_WASM_MODULE__ = yogaWasm;
 
-// Exactly the files src/app/api/pdf/route.jsx loads from BASE_URL (all in public/).
-const PDF_ASSET_PATHS = new Set([
-	"/fonts/Barlow-Bold.ttf",
-	"/fonts/Roboto-Regular.ttf",
-	"/certificates-bg.jpg",
-	"/certificatelogo.png",
-	"/check.png",
-]);
-
+// Captured before OpenNext replaces globalThis.fetch and globalThis.Request on the first request.
 const networkFetch = globalThis.fetch;
+const NativeRequest = globalThis.Request;
 let assets; // env.ASSETS, set on the first request
 let siteOrigin; // origin of env.BASE_URL
 
-function requestedUrl(input) {
-	if (typeof input === "string") return input;
-	if (input instanceof URL) return input.href;
-	return input?.url;
-}
-
 globalThis.fetch = function fetch(input, init) {
-	if (assets && siteOrigin) {
-		const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-		const href = requestedUrl(input);
-		if (method === "GET" && href) {
-			let url;
-			try {
-				url = new URL(href);
-			} catch {
-				url = undefined;
-			}
-			if (url && url.origin === siteOrigin && PDF_ASSET_PATHS.has(url.pathname)) {
-				return assets.fetch(new Request(url.href));
-			}
-		}
-	}
+	const assetUrl = assets ? pdfAssetUrl(input, init, siteOrigin) : null;
+	if (assetUrl) return assets.fetch(new NativeRequest(assetUrl));
 	return networkFetch(input, init);
 };
 
@@ -57,11 +35,23 @@ export default {
 			assets = env.ASSETS;
 			siteOrigin = new URL(env.BASE_URL).origin;
 		}
-		const response = await handler.fetch(request, env, ctx);
-		const hostname = new URL(request.url).hostname;
-		if (env.NOINDEX !== "true" && !hostname.endsWith(".workers.dev")) return response;
-		const tagged = new Response(response.body, response);
-		tagged.headers.set("X-Robots-Tag", "noindex, nofollow");
-		return tagged;
+		const isImage = new URL(request.url).pathname === "/_next/image";
+		let response;
+		try {
+			response = await handler.fetch(request, env, ctx);
+		} catch (error) {
+			if (!isImage) throw error;
+			console.error("cf: image optimisation threw", error);
+		}
+		if (isImage && (!response || response.status >= 500)) {
+			const fallback = await originalImage(request.url, env, networkFetch).catch(() => null);
+			if (fallback) {
+				console.warn("cf: image optimisation failed; served the original image");
+				response = fallback;
+			} else if (!response) {
+				response = new Response("Image optimisation failed", { status: 502 });
+			}
+		}
+		return finishResponse(response, request.url, env);
 	},
 };

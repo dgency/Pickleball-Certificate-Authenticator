@@ -33,7 +33,7 @@ writeFileSync(join(here, "yoga.wasm"), wasm);
 // 2. Patch the loader (idempotent; replaces any earlier version of this patch)
 const loadPath = join(yogaRoot, "dist/src/load.js");
 const ORIGINAL = "return wrapAssembly(await loadYogaImpl());";
-const BEGIN = "/* cf-precompiled-wasm:begin v2 */";
+const BEGIN = "/* cf-precompiled-wasm:begin v3 */";
 const END = "/* cf-precompiled-wasm:end */";
 const PATCH = `${BEGIN}
   const precompiled = globalThis.__YOGA_WASM_MODULE__;
@@ -46,13 +46,13 @@ const PATCH = `${BEGIN}
   });
   const options = {
     instantiateWasm(imports, done) {
-      WebAssembly.instantiate(precompiled, imports).then(
-        (instance) => done(instance, precompiled),
-        (error) => {
+      // .catch also covers an error thrown inside done(), which would otherwise hang too.
+      WebAssembly.instantiate(precompiled, imports)
+        .then((instance) => done(instance, precompiled))
+        .catch((error) => {
           console.error("cf: yoga wasm instantiate failed", error);
           fail(error);
-        },
-      );
+        });
       return {};
     },
   };
@@ -71,3 +71,19 @@ if (!load.includes(BEGIN)) {
 	writeFileSync(loadPath, load);
 }
 console.log(`cf/prepare: yoga-layout ${yogaVersion}: wasm ${wasm.length} bytes extracted, loader patched`);
+
+// 3. Next.js font manifest on Windows builds (no effect on Linux builds).
+// next-font-manifest-plugin finds next/font modules by matching "/next-font-loader/index.js?"
+// in each module request, but on Windows the request uses backslashes, so the manifest stays
+// empty and pages lose their <link rel="preload" as="font"> and <meta name="next-size-adjust">
+// tags. DigitalOcean builds on Linux and has them. Normalise the separators before matching.
+const fontPluginPath = join(dirname(require.resolve("next/package.json")), "dist/build/webpack/plugins/next-font-manifest-plugin.js");
+const FONT_ORIGINAL = "_mod_request.includes('/next-font-loader/index.js?')";
+const FONT_PATCHED = "_mod_request.replace(/\\\\/g, '/').includes('/next-font-loader/index.js?') /* cf-font-manifest-separators */";
+let fontPlugin = readFileSync(fontPluginPath, "utf8");
+if (!fontPlugin.includes("cf-font-manifest-separators")) {
+	if (fontPlugin.split(FONT_ORIGINAL).length !== 2) throw new Error("unexpected next-font-manifest-plugin.js content; patch not applied");
+	fontPlugin = fontPlugin.replace(FONT_ORIGINAL, () => FONT_PATCHED);
+	writeFileSync(fontPluginPath, fontPlugin);
+}
+console.log("cf/prepare: next font manifest plugin patched for Windows paths");
