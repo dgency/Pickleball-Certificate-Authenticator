@@ -6,7 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "cf:build": "node cf/prepare.mjs && opennextjs-cloudflare build",
+    "cf:preview": "wrangler dev --port 8787",
+    "cf:deploy:staging": "wrangler deploy"
   },
   "dependencies": {
     "@react-pdf/renderer": "^4.1.4",
@@ -22,6 +25,7 @@
     "react-typed": "^2.0.12"
   },
   "devDependencies": {
+    "@opennextjs/cloudflare": "1.20.15",
     "@types/node": "22.9.1",
     "@types/react": "19.3.0",
     "autoprefixer": "^10.4.19",
@@ -29,7 +33,8 @@
     "eslint-config-next": "15.5.28",
     "eslint-plugin-next": "^0.0.0",
     "postcss": "^8.5.31",
-    "tailwindcss": "^3.4.3"
+    "tailwindcss": "^3.4.3",
+    "wrangler": "4.173.1"
   },
   "engines": {
     "node": "22.x || 24.x"
