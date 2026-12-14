@@ -15,7 +15,8 @@
     "cf:deploy:staging": "node cf/deploy.mjs staging",
     "cf:deploy:preprod": "node cf/deploy.mjs preprod",
     "cf:deploy:production": "node cf/deploy.mjs production",
-    "cf:cutover": "node cf/deploy.mjs production --cutover"
+    "cf:cutover": "node cf/deploy.mjs production --cutover",
+    "cf:smoke": "node cf/smoke-test.mjs"
   },
   "dependencies": {
     "@react-pdf/renderer": "^4.1.4",

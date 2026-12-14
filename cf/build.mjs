@@ -49,7 +49,12 @@ const env = { ...process.env, NEXT_PUBLIC_API_URL: origin, NEXT_TELEMETRY_DISABL
 delete env.BASE_URL; // runtime value only; comes from wrangler.jsonc vars
 
 run(process.execPath, [join(root, "cf/prepare.mjs")], env);
-run(process.execPath, [join(root, "node_modules/@opennextjs/cloudflare/dist/cli/index.js"), "build"], env);
+const openNext = join(root, "node_modules/@opennextjs/cloudflare/dist/cli/index.js");
+run(process.execPath, [openNext, "build"], env);
+// `wrangler deploy` hands OpenNext projects to `opennextjs-cloudflare deploy`, which copies
+// the prerendered cache into assets/cdn-cgi before uploading. Do that copy here (it is
+// idempotent), so the build hash printed below already covers exactly what gets uploaded.
+run(process.execPath, [openNext, "populateCache", "local"], env);
 
 // Static asset headers (see cf/_headers)
 const headersTarget = join(root, ".open-next/assets/_headers");
