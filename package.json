@@ -7,9 +7,15 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "cf:build": "node cf/prepare.mjs && opennextjs-cloudflare build",
+    "cf:build:staging": "node cf/build.mjs staging",
+    "cf:build:production": "node cf/build.mjs production",
+    "cf:verify:staging": "node cf/verify-build.mjs staging",
+    "cf:verify:production": "node cf/verify-build.mjs production",
     "cf:preview": "wrangler dev --port 8787",
-    "cf:deploy:staging": "wrangler deploy"
+    "cf:deploy:staging": "node cf/deploy.mjs staging",
+    "cf:deploy:preprod": "node cf/deploy.mjs preprod",
+    "cf:deploy:production": "node cf/deploy.mjs production",
+    "cf:cutover": "node cf/deploy.mjs production --cutover"
   },
   "dependencies": {
     "@react-pdf/renderer": "^4.1.4",

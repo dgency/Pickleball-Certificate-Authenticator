@@ -30,27 +30,44 @@ const wasm = Buffer.from(match[1], "base64");
 if (wasm.subarray(0, 4).toString("binary") !== "\0asm") throw new Error("extracted yoga payload is not WebAssembly");
 writeFileSync(join(here, "yoga.wasm"), wasm);
 
-// 2. Patch the loader (idempotent)
+// 2. Patch the loader (idempotent; replaces any earlier version of this patch)
 const loadPath = join(yogaRoot, "dist/src/load.js");
-const MARK = "/* cf-precompiled-wasm */";
-let load = readFileSync(loadPath, "utf8");
-const original = "return wrapAssembly(await loadYogaImpl());";
-if (!load.includes(MARK)) {
-	if (!load.includes(original)) throw new Error("unexpected yoga-layout/load.js content; patch not applied");
-	load = load.replace(
-		original,
-		`${MARK}
+const ORIGINAL = "return wrapAssembly(await loadYogaImpl());";
+const BEGIN = "/* cf-precompiled-wasm:begin v2 */";
+const END = "/* cf-precompiled-wasm:end */";
+const PATCH = `${BEGIN}
   const precompiled = globalThis.__YOGA_WASM_MODULE__;
-  const options = precompiled
-    ? {
-        instantiateWasm(imports, done) {
-          WebAssembly.instantiate(precompiled, imports).then((instance) => done(instance, precompiled));
-          return {};
+  if (!precompiled) return wrapAssembly(await loadYogaImpl());
+  // Emscripten only catches synchronous errors thrown by instantiateWasm. Report an
+  // asynchronous failure ourselves, otherwise every PDF request would wait forever.
+  let fail;
+  const failed = new Promise((_, reject) => {
+    fail = reject;
+  });
+  const options = {
+    instantiateWasm(imports, done) {
+      WebAssembly.instantiate(precompiled, imports).then(
+        (instance) => done(instance, precompiled),
+        (error) => {
+          console.error("cf: yoga wasm instantiate failed", error);
+          fail(error);
         },
-      }
-    : undefined;
-  return wrapAssembly(await loadYogaImpl(options));`,
-	);
+      );
+      return {};
+    },
+  };
+  return wrapAssembly(await Promise.race([loadYogaImpl(options), failed]));
+  ${END}`;
+// Earlier patch versions, restored to the original line before re-patching.
+const PREVIOUS = [
+	/\/\* cf-precompiled-wasm \*\/[\s\S]*?return wrapAssembly\(await loadYogaImpl\(options\)\);/,
+	/\/\* cf-precompiled-wasm:begin[\s\S]*?cf-precompiled-wasm:end \*\//,
+];
+let load = readFileSync(loadPath, "utf8");
+if (!load.includes(BEGIN)) {
+	for (const previous of PREVIOUS) load = load.replace(previous, () => ORIGINAL);
+	if (!load.includes(ORIGINAL)) throw new Error("unexpected yoga-layout/load.js content; patch not applied");
+	load = load.replace(ORIGINAL, () => PATCH);
 	writeFileSync(loadPath, load);
 }
 console.log(`cf/prepare: yoga-layout ${yogaVersion}: wasm ${wasm.length} bytes extracted, loader patched`);
