@@ -92,7 +92,11 @@ function plain(status, text) {
 //    Next.js router then treats each link as interceptable and prefetches it twice. The
 //    site has no intercepting routes (cf/verify-build.mjs fails if one appears), and
 //    DigitalOcean sends neither that nor a Vary without Accept-Encoding. Accept-Encoding
-//    keeps any shared cache from serving compressed pages to clients that cannot read them.
+//    keeps any shared cache from serving compressed pages to clients that cannot read them;
+//  - Cache-Control without stale-while-revalidate (OpenNext adds it to pages; DigitalOcean
+//    sends "s-maxage=31536000" alone). With it, a returning browser serves its copy and
+//    revalidates in the background, which doubled every link prefetch and held the extra
+//    requests open for about 20 s.
 export function finishResponse(response, requestUrl, env) {
 	const url = new URL(requestUrl);
 	const set = new Map();
@@ -103,11 +107,19 @@ export function finishResponse(response, requestUrl, env) {
 		const local = source.startsWith("/") && !source.startsWith("//");
 		set.set("Cache-Control", `public, max-age=${local ? 60 : 31536000}, must-revalidate`);
 	}
+	const cacheControl = response.headers.get("cache-control");
+	if (cacheControl && !set.has("Cache-Control")) {
+		const kept = cacheControl.split(",").map((v) => v.trim()).filter((v) => v && !/^stale-while-revalidate\b/i.test(v));
+		if (kept.length !== cacheControl.split(",").filter((v) => v.trim()).length) set.set("Cache-Control", kept.join(", "));
+	}
 	const vary = response.headers.get("vary");
 	const trimmed = vary === null ? null : withAcceptEncoding(withoutNextUrl(vary));
 	if (!set.size && trimmed === vary) return response;
 	const out = new Response(response.body, response);
-	for (const [name, value] of set) out.headers.set(name, value);
+	for (const [name, value] of set) {
+		if (value) out.headers.set(name, value);
+		else out.headers.delete(name);
+	}
 	if (trimmed !== vary) {
 		if (trimmed) out.headers.set("Vary", trimmed);
 		else out.headers.delete("Vary");

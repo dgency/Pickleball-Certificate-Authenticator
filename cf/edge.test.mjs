@@ -133,3 +133,14 @@ test("Next-Url is removed from Vary and Accept-Encoding added; other values stay
 	const d = finishResponse(new Response("x", { headers: { vary: "RSC" } }), `${SITE}/`, {});
 	assert.equal(d.headers.get("vary"), "RSC, Accept-Encoding");
 });
+
+test("stale-while-revalidate is dropped from Cache-Control, as DigitalOcean sends it", () => {
+	const a = finishResponse(new Response("x", { headers: { "cache-control": "s-maxage=31536000, stale-while-revalidate=2592000" } }), `${SITE}/`, {});
+	assert.equal(a.headers.get("cache-control"), "s-maxage=31536000");
+	const b = finishResponse(new Response("x", { headers: { "cache-control": "stale-while-revalidate" } }), `${SITE}/`, {});
+	assert.equal(b.headers.get("cache-control"), null);
+	const c = new Response("x", { headers: { "cache-control": "public, max-age=0, must-revalidate" } });
+	assert.equal(finishResponse(c, `${SITE}/`, {}), c);
+	const d = finishResponse(new Response("x", { headers: { "cache-control": "private, stale-while-revalidate=60" } }), `${SITE}/api/x`, {});
+	assert.equal(d.headers.get("cache-control"), "private");
+});
