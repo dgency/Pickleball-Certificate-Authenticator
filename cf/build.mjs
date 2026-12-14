@@ -1,6 +1,5 @@
-// Build the Cloudflare Worker for one target:
-//   node cf/build.mjs staging       (npm run cf:build:staging)
-//   node cf/build.mjs production    (npm run cf:build:production; used by preprod and production)
+// Build the site's Cloudflare Worker:
+//   node cf/build.mjs               (npm run cf:build)
 //
 // Needs NEXT_PUBLIC_CAPTCHA_SITE_KEY in the environment: the public reCAPTCHA v3 site key
 // (it appears in every page's HTML). It is not kept in the repository.
@@ -10,10 +9,9 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TARGETS } from "./targets.mjs";
+import { NEXT_PUBLIC_API_URL } from "./targets.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const target = process.argv[2];
 
 function fail(message) {
 	console.error(`cf/build: ${message}`);
@@ -31,8 +29,7 @@ function git(args) {
 	return result.stdout.trim();
 }
 
-if (!TARGETS[target]) fail(`usage: node cf/build.mjs <${Object.keys(TARGETS).join("|")}>`);
-const { origin } = TARGETS[target];
+if (process.argv.length > 2) fail("usage: node cf/build.mjs (no arguments; there is one Worker)");
 
 const siteKey = process.env.NEXT_PUBLIC_CAPTCHA_SITE_KEY ?? "";
 if (!/^[A-Za-z0-9_-]{40}$/.test(siteKey)) {
@@ -47,7 +44,7 @@ for (const name of readdirSync(root)) {
 	if (name.startsWith(".env") && name !== ".env.example") fail(`${name} exists; move it away before a Cloudflare build`);
 }
 
-const env = { ...process.env, NEXT_PUBLIC_API_URL: origin, NEXT_TELEMETRY_DISABLED: "1" };
+const env = { ...process.env, NEXT_PUBLIC_API_URL, NEXT_TELEMETRY_DISABLED: "1" };
 delete env.BASE_URL; // runtime value only; comes from wrangler.jsonc vars
 
 run(process.execPath, [join(root, "cf/prepare.mjs")], env);
@@ -68,7 +65,7 @@ else copyFileSync(join(root, "cf/_headers"), headersTarget);
 const status = git(["status", "--porcelain", "--untracked-files=all"]);
 writeFileSync(
 	join(root, ".open-next/cf-target.json"),
-	JSON.stringify({ target, origin, commit: git(["rev-parse", "HEAD"]), uncommittedChanges: status !== "" }, null, 2),
+	JSON.stringify({ apiUrl: NEXT_PUBLIC_API_URL, commit: git(["rev-parse", "HEAD"]), uncommittedChanges: status !== "" }, null, 2),
 );
 
-run(process.execPath, [join(root, "cf/verify-build.mjs"), target], env);
+run(process.execPath, [join(root, "cf/verify-build.mjs")], env);

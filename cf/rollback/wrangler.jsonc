@@ -1,40 +1,20 @@
 {
 	"$schema": "../../node_modules/wrangler/config-schema.json",
-	// Rollback proxy (cf/rollback/proxy.js), deployed only by cf/rollback.mjs, which always
-	// names an environment. It replaces the code of an existing Worker with a forwarder to
-	// the DigitalOcean app; the Worker's domain, DNS and earlier versions are untouched.
+	// Rollback proxy (cf/rollback/proxy.js), deployed only by cf/rollback.mjs. It replaces the
+	// code of the site's one Worker with a forwarder to the DigitalOcean app; the Worker's
+	// domain, DNS, secrets and earlier versions are untouched.
 	// No assets: every path, including /_next/static, must come from DigitalOcean's build.
-	"name": "pickleball-certificate-rollback-unused",
+	// workers_dev and preview_urls match ../../wrangler.jsonc, so a rollback does not change
+	// the Worker's addresses.
+	"name": "pickleball-certificate-authenticator",
 	"main": "proxy.js",
 	"compatibility_date": "2026-11-01",
 	"compatibility_flags": ["global_fetch_strictly_public"],
-	"workers_dev": false,
+	"workers_dev": true,
 	"preview_urls": false,
 	"routes": [],
 	"observability": { "enabled": true },
-	"env": {
-		// Rehearsal target: the preprod Worker on workers.dev.
-		"preprod": {
-			"name": "pickleball-certificate-preprod",
-			"workers_dev": true,
-			"preview_urls": false,
-			"routes": [],
-			"observability": { "enabled": true },
-			"vars": {
-				"NOINDEX": "true",
-				"UPSTREAM_ORIGIN": "https://pickleball-certificate-app-tv8rt.ondigitalocean.app"
-			}
-		},
-		// The live Worker on pickleballcertifiedauthentic.com.
-		"production": {
-			"name": "pickleball-certificate-production",
-			"workers_dev": false,
-			"preview_urls": false,
-			"routes": [],
-			"observability": { "enabled": true },
-			"vars": {
-				"UPSTREAM_ORIGIN": "https://pickleball-certificate-app-tv8rt.ondigitalocean.app"
-			}
-		}
+	"vars": {
+		"UPSTREAM_ORIGIN": "https://pickleball-certificate-app-tv8rt.ondigitalocean.app"
 	}
 }

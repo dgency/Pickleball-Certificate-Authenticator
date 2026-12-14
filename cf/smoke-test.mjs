@@ -118,9 +118,14 @@ const chunk = contactHtml.match(/\/_next\/static\/chunks\/app\/contact\/page-[a-
 if (chunk) {
 	const js = await get(chunk);
 	const text = js.body.toString("utf8");
-	// DigitalOcean's build has the origin with a trailing slash ("//api/...", which the site
-	// 308-redirects to "/api/..."); the Cloudflare build has it without. Same endpoint.
-	const posts = [`"".concat("${origin}","/api/send-contact-info")`, `"".concat("${origin}/","/api/send-contact-info")`];
+	// The Cloudflare build posts to the same-origin path ("" + "/api/..."), so it works on any
+	// host. DigitalOcean's build names the origin with a trailing slash ("//api/...", which
+	// the site 308-redirects to "/api/..."). Same endpoint either way.
+	const posts = [
+		`"".concat("","/api/send-contact-info")`,
+		`"".concat("${origin}","/api/send-contact-info")`,
+		`"".concat("${origin}/","/api/send-contact-info")`,
+	];
 	record("contact form posts to this site", posts.some((p) => text.includes(p)), origin);
 	record("no dgency-com.workers.dev host in browser code", !text.includes("dgency-com.workers.dev"));
 	const cc = js.headers.get("cache-control") ?? "";

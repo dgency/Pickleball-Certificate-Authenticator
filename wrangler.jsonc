@@ -1,19 +1,16 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
-	// Three Workers share this file. Build first, for the matching target:
-	//   staging    (top level)       npm run cf:build:staging    then npm run cf:deploy:staging
-	//   preprod    (env "preprod")    npm run cf:build:production then npm run cf:deploy:preprod
-	//   production (env "production") npm run cf:build:production then npm run cf:deploy:production
-	// Named environments do NOT inherit vars, services or images, so each block repeats
-	// them. They DO inherit main, compatibility settings, assets, observability, limits,
-	// workers_dev, preview_urls and routes from the top level, so every environment sets
-	// its own "routes": [] to keep a future top-level route from reaching it.
+	// The one Cloudflare Worker for this site. It serves everything: pages (server-rendered
+	// Next.js), the certificate and PDF APIs, the contact form API, static files and images.
+	//   npm run cf:build    build and verify (.open-next)
+	//   npm run cf:deploy   upload the verified build to this Worker
+	// See CLOUDFLARE-DEPLOYMENT.md.
 	//
-	// Production lists no routes on purpose: deploying it uploads code only. The domain is
-	// attached once, at cutover, by `npm run cf:cutover` (see migration/CUTOVER-RUNBOOK.md).
+	// No routes are listed on purpose: deploying uploads code only. The domain
+	// pickleballcertifiedauthentic.com is attached once, at cutover (`npm run cf:cutover`).
 	// Wrangler leaves an attached custom domain alone when the config lists none, so later
-	// production deploys (and `wrangler rollback`) do not touch DNS.
-	"name": "pickleball-certificate-staging",
+	// deploys (and `wrangler rollback`) never touch DNS.
+	"name": "pickleball-certificate-authenticator",
 	"main": "cf/worker.js",
 	"compatibility_date": "2026-11-01",
 	// nodejs_compat: Next.js server runtime, nodemailer, @react-pdf/renderer.
@@ -21,7 +18,8 @@
 	// Cloudflare's front door like a visitor's request, never to a (non-existent) origin.
 	// The PDF's own fonts and images are served from ASSETS instead (cf/worker.js).
 	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
-	// Staging: only its workers.dev URL, no per-version preview URLs.
+	// The workers.dev address is the review copy. It is behind Cloudflare Access and every
+	// response on it carries X-Robots-Tag: noindex (cf/edge.mjs, cf/_headers).
 	"workers_dev": true,
 	"preview_urls": false,
 	"routes": [],
@@ -29,10 +27,11 @@
 		"directory": ".open-next/assets",
 		"binding": "ASSETS"
 	},
+	// OpenNext calls back into this same Worker through this binding (not a second Worker).
 	"services": [
 		{
 			"binding": "WORKER_SELF_REFERENCE",
-			"service": "pickleball-certificate-staging"
+			"service": "pickleball-certificate-authenticator"
 		}
 	],
 	// next/image optimization
@@ -42,71 +41,14 @@
 	"observability": {
 		"enabled": true
 	},
-	// Not secret. EMAIL_HOST, EMAIL_USER, EMAIL_PASSWORD and CAPTCHA_SECRET_KEY are Worker
-	// secrets that the owner sets (`npx wrangler secret put NAME [--env preprod|production]`).
-	"vars": {
-		"NOINDEX": "true",
-		"BASE_URL": "https://pickleball-certificate-staging.dgency-com.workers.dev",
-		"NEXT_PUBLIC_API_URL": "https://pickleball-certificate-staging.dgency-com.workers.dev"
+	// Runaway cap. The heaviest request seen (PDF, cold start) used ~260 ms.
+	"limits": {
+		"cpu_ms": 5000
 	},
-	"env": {
-		// The production build, on its own workers.dev URL, for testing before cutover.
-		// Not indexed (NOINDEX, and cf/worker.js tags every *.workers.dev host).
-		// Its contact form posts to the production domain (baked into the build), which
-		// the browser blocks cross-origin, so it cannot send real messages by accident.
-		"preprod": {
-			"name": "pickleball-certificate-preprod",
-			"routes": [],
-			"workers_dev": true,
-			"preview_urls": false,
-			"services": [
-				{
-					"binding": "WORKER_SELF_REFERENCE",
-					"service": "pickleball-certificate-preprod"
-				}
-			],
-			"images": {
-				"binding": "IMAGES"
-			},
-			"observability": {
-				"enabled": true
-			},
-			// Runaway cap. The heaviest request seen (PDF, cold start) used ~260 ms.
-			"limits": {
-				"cpu_ms": 5000
-			},
-			"vars": {
-				"NOINDEX": "true",
-				"BASE_URL": "https://pickleballcertifiedauthentic.com",
-				"NEXT_PUBLIC_API_URL": "https://pickleballcertifiedauthentic.com"
-			}
-		},
-		// Live site. No workers.dev or preview URL: reachable only on the custom domain,
-		// so the zone's security rules always apply.
-		"production": {
-			"name": "pickleball-certificate-production",
-			"routes": [],
-			"workers_dev": false,
-			"preview_urls": false,
-			"services": [
-				{
-					"binding": "WORKER_SELF_REFERENCE",
-					"service": "pickleball-certificate-production"
-				}
-			],
-			"images": {
-				"binding": "IMAGES"
-			},
-			"observability": {
-				"enabled": true
-			},
-			"limits": {
-				"cpu_ms": 5000
-			},
-			"vars": {
-				"BASE_URL": "https://pickleballcertifiedauthentic.com",
-				"NEXT_PUBLIC_API_URL": "https://pickleballcertifiedauthentic.com"
-			}
-		}
+	// Not secret. The PDF route builds its font and image URLs from BASE_URL; cf/worker.js
+	// serves those files from ASSETS, so this works on workers.dev too.
+	// Secrets (never in this file): EMAIL_HOST, EMAIL_USER, EMAIL_PASSWORD, CAPTCHA_SECRET_KEY.
+	"vars": {
+		"BASE_URL": "https://pickleballcertifiedauthentic.com"
 	}
 }

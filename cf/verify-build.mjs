@@ -1,34 +1,29 @@
-// Check that .open-next holds a complete, correct build for a target before deploying it:
-//   node cf/verify-build.mjs <staging|production>
-// Exits non-zero on any problem. Prints the build hash, which the runbook uses to prove
-// that the build deployed at cutover is the one that was tested on preprod.
+// Check that .open-next holds a complete, correct build before deploying it:
+//   node cf/verify-build.mjs        (npm run cf:verify)
+// Exits non-zero on any problem. Prints the build hash, which the cutover uses to prove
+// that the build attached to the domain is the one that was tested on workers.dev.
 // Prints no secret values.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TARGETS } from "./targets.mjs";
+import { NEXT_PUBLIC_API_URL } from "./targets.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, ".open-next");
 
-export function verifyBuild(target) {
+export function verifyBuild() {
 	const problems = [];
 	const check = (ok, message) => {
 		if (!ok) problems.push(message);
 	};
-	if (!TARGETS[target]) throw new Error(`unknown target "${target}"`);
-	const { origin } = TARGETS[target];
-	const otherOrigins = Object.entries(TARGETS)
-		.filter(([name]) => name !== target)
-		.map(([, t]) => t.origin);
 
 	if (!existsSync(join(out, "worker.js"))) return { problems: ["no build in .open-next; run the build first"] };
 
 	// 1. Build stamp written by cf/build.mjs
 	const stampPath = join(out, "cf-target.json");
 	const stamp = existsSync(stampPath) ? JSON.parse(readFileSync(stampPath, "utf8")) : {};
-	check(stamp.target === target, `build was made for "${stamp.target ?? "unknown"}", not "${target}"`);
+	check(stamp.apiUrl === NEXT_PUBLIC_API_URL, "build stamp is missing or from an older build script; rebuild with npm run cf:build");
 
 	// Collect the text files that end up in the Worker or in the browser
 	const files = walk(out).filter((f) => !f.includes(`${sep}node_modules${sep}`));
@@ -42,19 +37,15 @@ export function verifyBuild(target) {
 	const clientJs = textFiles.filter((f) => f.startsWith(join(out, "assets", "_next", "static")) && f.endsWith(".js"));
 	const filesWith = (needle) => textFiles.filter((f) => textOf(f).includes(needle)).map((f) => relative(root, f));
 
-	// 2. API origin compiled into the contact form (browser code), and no other target's
-	//    origin. (Page text mentions the production domain, so match the API call itself.)
-	const apiCall = (o) => `"".concat("${o}","/api/send-contact-info")`;
-	check(clientJs.some((f) => textOf(f).includes(apiCall(origin))), `contact form is not built for ${origin}`);
-	for (const other of otherOrigins) {
-		const hits = filesWith(apiCall(other));
-		check(hits.length === 0, `contact form also calls ${other}: ${hits.slice(0, 3).join(", ")}`);
-	}
-	if (target === "production") {
-		// This account's workers.dev hosts (OpenNext's own code mentions ".workers.dev" generically)
-		const hits = filesWith("dgency-com.workers.dev");
-		check(hits.length === 0, `production build mentions a dgency-com.workers.dev host: ${hits.slice(0, 3).join(", ")}`);
-	}
+	// 2. The contact form posts to its own site: NEXT_PUBLIC_API_URL compiled in as "".
+	//    (An unset value would compile to "undefined/api/...".) No absolute API origin and
+	//    no workers.dev host of this account (OpenNext mentions ".workers.dev" generically).
+	const apiCall = `"".concat(${JSON.stringify(NEXT_PUBLIC_API_URL)},"/api/send-contact-info")`;
+	check(clientJs.some((f) => textOf(f).includes(apiCall)), `contact form does not post to its own site (${apiCall} not found)`);
+	const absolute = textFiles.filter((f) => /"\.concat\("[^"]+","\/api\/send-contact-info"\)/.test(textOf(f)));
+	check(absolute.length === 0, `contact form calls an absolute origin: ${absolute.slice(0, 3).map((f) => relative(root, f)).join(", ")}`);
+	const hosts = filesWith("dgency-com.workers.dev");
+	check(hosts.length === 0, `build mentions a dgency-com.workers.dev host: ${hosts.slice(0, 3).join(", ")}`);
 
 	// 3. reCAPTCHA site key compiled in (value not printed)
 	const keyPattern = /recaptcha\/api\.js\?render=([A-Za-z0-9_-]+)/;
@@ -133,16 +124,15 @@ function walk(dir) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-	const target = process.argv[2];
-	if (!TARGETS[target]) {
-		console.error(`usage: node cf/verify-build.mjs <${Object.keys(TARGETS).join("|")}>`);
+	if (process.argv.length > 2) {
+		console.error("usage: node cf/verify-build.mjs (no arguments)");
 		process.exit(1);
 	}
-	const { problems, stamp, hash } = verifyBuild(target);
+	const { problems, stamp, hash } = verifyBuild();
 	if (problems.length) {
-		console.error(`cf/verify-build: ${target} build FAILED:\n - ${problems.join("\n - ")}`);
+		console.error(`cf/verify-build: build FAILED:\n - ${problems.join("\n - ")}`);
 		process.exit(1);
 	}
-	console.log(`cf/verify-build: ${target} build OK (commit ${stamp.commit?.slice(0, 7)}${stamp.uncommittedChanges ? "+changes" : ""})`);
+	console.log(`cf/verify-build: build OK (commit ${stamp.commit?.slice(0, 7)}${stamp.uncommittedChanges ? "+changes" : ""})`);
 	console.log(`build hash ${hash}`);
 }

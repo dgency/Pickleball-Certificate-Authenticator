@@ -1,19 +1,19 @@
-// Deploy the current build to one Wrangler environment, after verifying it:
-//   node cf/deploy.mjs staging | preprod | production
-//   node cf/deploy.mjs production --cutover     (npm run cf:cutover)
+// Deploy the verified build to the site's one Worker (pickleball-certificate-authenticator):
+//   node cf/deploy.mjs              (npm run cf:deploy)   code only; never touches DNS
+//   node cf/deploy.mjs --cutover    (npm run cf:cutover)  also attaches the live domain
 //
-// "production" uploads code to the production Worker, which has no public URL until the
-// domain is attached. "--cutover" attaches pickleballcertifiedauthentic.com to it: that
-// SWITCHES LIVE TRAFFIC (Wrangler replaces the domain's address records). It runs only
-//   - in an interactive terminal (Wrangler then asks before replacing DNS records),
+// --cutover SWITCHES LIVE TRAFFIC: Wrangler points pickleballcertifiedauthentic.com at this
+// Worker and replaces the domain's A/AAAA records (in an interactive terminal it asks first;
+// otherwise it replaces them without asking). It runs only
 //   - with CONFIRM_CUTOVER=pickleballcertifiedauthentic.com,
-//   - with EXPECT_BUILD_HASH=<hash of the build that passed preprod>, and
-//   - once the production Worker has all its secrets.
-// See migration/CUTOVER-RUNBOOK.md.
+//   - with EXPECT_BUILD_HASH=<hash of the build that passed the workers.dev tests>,
+//   - once the Worker has its four secrets, and
+//   - once the domain's nameservers are Cloudflare's.
+// See CLOUDFLARE-DEPLOYMENT.md.
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ENV_TARGET, PRODUCTION_DOMAIN } from "./targets.mjs";
+import { PRODUCTION_DOMAIN, WORKER_NAME } from "./targets.mjs";
 import { verifyBuild } from "./verify-build.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -25,52 +25,57 @@ function fail(message) {
 	process.exit(1);
 }
 
-const [envName, ...flags] = process.argv.slice(2);
-const target = ENV_TARGET[envName];
-if (!target) fail(`usage: node cf/deploy.mjs <${Object.keys(ENV_TARGET).join("|")}> [--cutover]`);
+const flags = process.argv.slice(2);
 const unknown = flags.filter((f) => f !== "--cutover");
-if (unknown.length) fail(`unknown argument(s): ${unknown.join(" ")} (nothing was deployed)`);
+if (unknown.length) fail(`unknown argument(s): ${unknown.join(" ")} (nothing was deployed). usage: node cf/deploy.mjs [--cutover]`);
 const cutover = flags.includes("--cutover");
-if (cutover && envName !== "production") fail("--cutover applies to production only");
-// Wrangler reads CLOUDFLARE_ENV when no --env is given, which would send a staging deploy elsewhere.
+// Wrangler reads CLOUDFLARE_ENV when no --env is given; this project has no environments.
 if (process.env.CLOUDFLARE_ENV) fail("CLOUDFLARE_ENV is set in this shell; clear it first");
 
-const { problems, stamp, hash } = verifyBuild(target);
-if (problems.length) fail(`build check failed for ${envName}:\n - ${problems.join("\n - ")}`);
-console.log(`cf/deploy: ${target} build OK, hash ${hash}`);
+const { problems, stamp, hash } = verifyBuild();
+if (problems.length) fail(`build check failed:\n - ${problems.join("\n - ")}`);
+console.log(`cf/deploy: build OK, hash ${hash}`);
 
 if (cutover) {
-	if (!process.stdout.isTTY || !process.stdin.isTTY) {
-		fail("run the cutover yourself in an interactive terminal, so Wrangler shows its DNS prompt");
-	}
 	if (process.env.CONFIRM_CUTOVER !== PRODUCTION_DOMAIN) {
 		fail(`cutover switches live traffic. Set CONFIRM_CUTOVER=${PRODUCTION_DOMAIN} to proceed.`);
 	}
 	if (process.env.EXPECT_BUILD_HASH !== hash) {
-		fail("EXPECT_BUILD_HASH does not match this build. Deploy only the build that passed preprod.");
+		fail("EXPECT_BUILD_HASH does not match this build. Attach the domain only to the build that passed the tests.");
 	}
 	// Secret names only; Wrangler never prints values.
-	const listed = spawnSync(process.execPath, [wrangler, "secret", "list", "--env=production", "--format=json"], {
-		cwd: root,
-		encoding: "utf8",
-	});
+	const listed = spawnSync(process.execPath, [wrangler, "secret", "list", "--format=json"], { cwd: root, encoding: "utf8" });
 	let names = [];
 	try {
 		names = JSON.parse(listed.stdout).map((s) => s.name);
 	} catch {
-		fail(`could not list the production Worker's secrets (wrangler exited ${listed.status})`);
+		fail(`could not list the Worker's secrets (wrangler exited ${listed.status})`);
 	}
 	const missing = REQUIRED_SECRETS.filter((n) => !names.includes(n));
-	if (missing.length) fail(`production Worker is missing secret(s): ${missing.join(", ")} (runbook 2.2)`);
-	console.log(`cf/deploy: production secrets present: ${REQUIRED_SECRETS.join(", ")}`);
+	if (missing.length) fail(`${WORKER_NAME} is missing secret(s): ${missing.join(", ")}`);
+	console.log(`cf/deploy: secrets present: ${REQUIRED_SECRETS.join(", ")}`);
+	// The custom domain needs the zone active on Cloudflare (nameservers changed at GoDaddy).
+	let ns = [];
+	try {
+		const r = await fetch(`https://cloudflare-dns.com/dns-query?name=${PRODUCTION_DOMAIN}&type=NS`, {
+			headers: { accept: "application/dns-json" },
+			signal: AbortSignal.timeout(15_000),
+		});
+		ns = ((await r.json()).Answer ?? []).map((a) => a.data);
+	} catch (error) {
+		fail(`could not look up the domain's nameservers: ${error.message}`);
+	}
+	if (!ns.length || !ns.every((n) => /\.ns\.cloudflare\.com\.?$/.test(n))) {
+		fail(`the domain's nameservers are not Cloudflare's yet (${ns.join(", ") || "none"})`);
+	}
+	console.log(`cf/deploy: nameservers ${ns.join(", ")}`);
 }
 
 const shortCommit = (stamp.commit || "unknown").slice(0, 7) + (stamp.uncommittedChanges ? "-dirty" : "");
 const args = [
 	wrangler,
 	"deploy",
-	...(envName === "staging" ? [] : [`--env=${envName}`]),
-	`--message=${envName}-${shortCommit}-build-${hash.slice(0, 12)}`,
+	`--message=${cutover ? "cutover" : "deploy"}-${shortCommit}-build-${hash.slice(0, 12)}`,
 	...(cutover ? [`--domain=${PRODUCTION_DOMAIN}`] : []),
 ];
 const result = spawnSync(process.execPath, args, { cwd: root, stdio: "inherit" });
