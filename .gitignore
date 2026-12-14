@@ -37,7 +37,8 @@ next-env.d.ts
 
 # Cloudflare / OpenNext
 /.open-next/
-/.wrangler/
+.wrangler/
 .dev.vars*
-.env
+.env*
+!.env.example
 /cf/yoga.wasm
