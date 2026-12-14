@@ -1,7 +1,7 @@
 // Tests for cf/edge.mjs under plain Node:  node --test cf/edge.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { finishResponse, originalImage, pdfAssetUrl } from "./edge.mjs";
+import { earlyResponse, finishResponse, originalImage, pdfAssetUrl } from "./edge.mjs";
 
 const SITE = "https://pickleballcertifiedauthentic.com";
 
@@ -72,4 +72,50 @@ test("image fallback refuses other hosts, protocol-relative paths and non-images
 	assert.equal(await originalImage(`${SITE}/_next/image?url=%2Fx`, html, never), null);
 	const missing = { ASSETS: { fetch: async () => new Response("no", { status: 404, headers: { "content-type": "image/png" } }) } };
 	assert.equal(await originalImage(`${SITE}/_next/image?url=%2Fx.png`, missing, never), null);
+});
+
+test("API trailing slashes redirect 308 to the path without them, query kept", () => {
+	const r = earlyResponse(`${SITE}/api/certificates/1234567/?x=1`);
+	assert.equal(r.status, 308);
+	assert.equal(r.headers.get("location"), "/api/certificates/1234567?x=1");
+	assert.equal(earlyResponse(`${SITE}/api/`).headers.get("location"), "/api");
+	assert.equal(earlyResponse(`${SITE}/api/pdf/?1234567`).headers.get("location"), "/api/pdf?1234567");
+});
+
+test("malformed percent-encoding in an API path is a 400", () => {
+	assert.equal(earlyResponse(`${SITE}/api/certificates/%`).status, 400);
+	assert.equal(earlyResponse(`${SITE}/api/certificates/%E0%A4%A`).status, 400);
+});
+
+test("missing build files get a plain 404", async () => {
+	const r = earlyResponse(`${SITE}/_next/static/chunks/nope.js`);
+	assert.equal(r.status, 404);
+	assert.equal(await r.text(), "Not Found");
+});
+
+test("everything else reaches Next.js", () => {
+	for (const p of ["/", "/contact", "/contact/", "/api/certificates/1234567", "/api/pdf?1234567", "/api/certificates/%20", "/apiary/", "//api/x/", "/_next/image?url=%2Fx.png&w=64"]) {
+		assert.equal(earlyResponse(SITE + p), null, p);
+	}
+});
+
+test("optimised images get the Cache-Control Next.js sends; others keep theirs", () => {
+	const local = finishResponse(new Response("x"), `${SITE}/_next/image?url=%2Fcertificatelogo.png&w=384&q=75`, {});
+	assert.equal(local.headers.get("cache-control"), "public, max-age=60, must-revalidate");
+	const remote = finishResponse(new Response("x"), `${SITE}/_next/image?url=${encodeURIComponent("https://certificate.thepickleballscoreboard.com/a.jpg")}&w=64`, {});
+	assert.equal(remote.headers.get("cache-control"), "public, max-age=31536000, must-revalidate");
+	const hashed = finishResponse(new Response("x", { headers: { "cache-control": "public, max-age=315360000, immutable" } }), `${SITE}/_next/image?url=%2F_next%2Fstatic%2Fmedia%2Fa.png&w=64`, {});
+	assert.equal(hashed.headers.get("cache-control"), "public, max-age=315360000, immutable");
+	const error = finishResponse(new Response("x", { status: 400 }), `${SITE}/_next/image?url=x`, {});
+	assert.equal(error.headers.get("cache-control"), null);
+});
+
+test("Next-Url is removed from Vary; other values stay", () => {
+	const v = "RSC, Next-Router-State-Tree, Next-Router-Prefetch, Next-Router-Segment-Prefetch, Next-Url";
+	const a = finishResponse(new Response("x", { headers: { vary: v } }), `${SITE}/`, {});
+	assert.equal(a.headers.get("vary"), "RSC, Next-Router-State-Tree, Next-Router-Prefetch, Next-Router-Segment-Prefetch");
+	const b = finishResponse(new Response("x", { headers: { vary: "Next-Url" } }), `${SITE}/`, {});
+	assert.equal(b.headers.get("vary"), null);
+	const c = new Response("x", { headers: { vary: "Accept-Encoding" } });
+	assert.equal(finishResponse(c, `${SITE}/`, {}), c);
 });

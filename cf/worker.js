@@ -1,4 +1,4 @@
-// Cloudflare Worker entry for every environment (staging, preprod, production).
+// Entry point of the one Cloudflare Worker, pickleball-certificate-authenticator.
 // It wraps the OpenNext worker to:
 //  1. hand yoga-layout (used by @react-pdf for /api/pdf) a precompiled WebAssembly module,
 //     because Workers forbid compiling WASM at runtime (see cf/prepare.mjs);
@@ -6,14 +6,16 @@
 //     fetches them from BASE_URL, i.e. from this same site. Without this, each PDF makes
 //     five public requests back into its own zone, which then pass through the zone's
 //     WAF, rate limiting and DNS like any visitor. The files and bytes are the same;
-//  3. tell search engines not to index non-production copies (any *.workers.dev host,
-//     and any environment with NOINDEX = "true"), and mark API responses private, as
-//     DigitalOcean does;
-//  4. serve the original image if next/image optimisation fails, instead of an error.
+//  3. tell search engines not to index the workers.dev review copy, and match the headers
+//     DigitalOcean's Next.js server sends (private API responses, cached optimised images,
+//     no Next-Url in Vary);
+//  4. answer a few requests the way DigitalOcean does (API trailing slash, malformed API
+//     paths, missing build files) before Next.js sees them;
+//  5. serve the original image if next/image optimisation fails, instead of an error.
 // The helpers live in cf/edge.mjs (tested by cf/edge.test.mjs).
 import yogaWasm from "./yoga.wasm";
 import handler from "../.open-next/worker.js";
-import { finishResponse, originalImage, pdfAssetUrl } from "./edge.mjs";
+import { earlyResponse, finishResponse, originalImage, pdfAssetUrl } from "./edge.mjs";
 
 globalThis.__YOGA_WASM_MODULE__ = yogaWasm;
 
@@ -35,6 +37,8 @@ export default {
 			assets = env.ASSETS;
 			siteOrigin = new URL(env.BASE_URL).origin;
 		}
+		const early = earlyResponse(request.url);
+		if (early) return finishResponse(early, request.url, env);
 		const isImage = new URL(request.url).pathname === "/_next/image";
 		let response;
 		try {

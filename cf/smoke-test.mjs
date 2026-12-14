@@ -1,4 +1,5 @@
-// Quick read-only check of a deployed site, for cutover day and after every deploy.
+// Quick check of a deployed site, for cutover day and after every deploy. It changes
+// nothing: its only POST (skip with --no-post) is rejected by the site before any mail code.
 //   node cf/smoke-test.mjs [origin] [--expect worker|digitalocean] [--reference file.json]
 //                          [--capture file.json] [--no-post]
 // origin defaults to https://pickleballcertifiedauthentic.com (https only; http only for localhost).
@@ -103,6 +104,15 @@ if (reference) record("certificate API identical to reference", certSha === refe
 const noCert = await get("/api/certificates/9999999");
 record("unknown serial 404", noCert.status === 404, statusText(noCert));
 
+const slash = await get("/api/certificates/1234567/?x=1");
+record(
+	"API trailing slash redirects 308",
+	slash.status === 308 && (slash.headers.get("location") ?? "").replace(origin, "") === "/api/certificates/1234567?x=1",
+	`${statusText(slash)} ${slash.headers.get("location")}`,
+);
+const vary = home.headers.get("vary") ?? "";
+record("pages do not Vary on Next-Url", !/next-url/i.test(vary), vary || "none");
+
 const pdf = await get("/api/pdf?1234567");
 const isPdf = pdf.body.subarray(0, 5).toString("binary") === "%PDF-";
 record("PDF 200", pdf.status === 200 && isPdf, `${statusText(pdf)}, ${pdf.body.length} bytes`);
@@ -150,7 +160,7 @@ if (isProductionDomain) {
 		www.status === 301 && www.headers.get("location") === `${origin}/contact?x=1`,
 		`${statusText(www)} ${www.headers.get("location")}`,
 	);
-	// After the www switch (runbook 3.1), Cloudflare's redirect rule answers, not DigitalOcean.
+	// After the www switch (runbook 4.1), Cloudflare's redirect rule answers, not DigitalOcean.
 	if (expect === "worker") record("www redirect answered by Cloudflare", !www.headers.get("x-do-app-origin"), www.headers.get("x-do-app-origin") ? "DigitalOcean" : "Cloudflare");
 	const http = await get(`http://${host}/contact?x=1`);
 	record(

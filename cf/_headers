@@ -5,7 +5,7 @@
 /_next/static/*
   Cache-Control: public, max-age=31536000, immutable
 
-# Static files on any workers.dev copy (staging, preprod) are kept out of search results
-# too; the Worker tags its own responses. Never matches the production domain.
+# Static files on the workers.dev review copy are kept out of search results too; the
+# Worker tags its own responses. Never matches the production domain.
 https://:worker.:account.workers.dev/*
   X-Robots-Tag: noindex, nofollow

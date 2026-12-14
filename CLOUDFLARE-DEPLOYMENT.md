@@ -24,12 +24,13 @@ hosts can never lose a record.
 | `EMAIL_HOST`, `EMAIL_USER`, `EMAIL_PASSWORD`, `CAPTCHA_SECRET_KEY` | Worker secrets | `npx wrangler secret put NAME`, or the dashboard. Never in git |
 | `ASSETS`, `IMAGES`, `WORKER_SELF_REFERENCE` | bindings | `wrangler.jsonc` (the last one points at this same Worker) |
 
-The Worker's `*.workers.dev` address is a review copy: it sits behind Cloudflare Access and
-every response on it carries `X-Robots-Tag: noindex`.
+The Worker's `*.workers.dev` address is a review copy: it sits behind Cloudflare Access (only
+the account owner can sign in) and every response on it carries `X-Robots-Tag: noindex`. The
+custom domain is not affected by that Access application.
 
 ## Build and deploy
 
-Needs Node.js 20 or later and `npx wrangler login` once.
+Needs Node.js 22.19 or later (or 24), as wrangler 4 requires, and `npx wrangler login` once.
 
 ```powershell
 npm ci
@@ -47,8 +48,15 @@ npx wrangler deployments list
 npx wrangler rollback <version-id>
 ```
 
+A version keeps the secrets it was deployed with. Rolling back to a version from before a
+secret was added removes that secret from the live Worker (wrangler warns and asks in a
+terminal, and proceeds without asking otherwise). To go back to the current build with the
+current secrets, use `npm run cf:deploy` instead.
+
 Checks: `npm run cf:test` (Worker helper tests) and, once the site is live,
-`npm run cf:smoke -- --expect worker` (read-only smoke test of the live domain).
+`npm run cf:smoke -- --expect worker` (smoke test of the live domain; it changes nothing,
+and its one POST, a contact request without a captcha token, is rejected with 400 before any
+mail code runs; add `--no-post` to skip it).
 
 ## Going live and rolling back
 
@@ -58,7 +66,9 @@ Checks: `npm run cf:test` (Worker helper tests) and, once the site is live,
   ```powershell
   $env:CONFIRM_CUTOVER = 'pickleballcertifiedauthentic.com'; $env:EXPECT_BUILD_HASH = '<hash>'; npm run cf:cutover
   ```
-  Later deploys leave the domain attached.
+  Run it in a terminal: wrangler then asks before replacing the domain's existing A/AAAA
+  records (answer yes). Without a terminal it replaces them without asking. Later deploys
+  leave the domain attached.
 - **Rollback to DigitalOcean** (while that app still runs): deploys a small forwarder
   (`cf/rollback/proxy.js`) as a new version of the same Worker. No DNS change.
   ```powershell

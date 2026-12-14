@@ -1,8 +1,8 @@
 // Emergency rollback for the live site: forward every request to the DigitalOcean app.
-// It is deployed as a new version of the production Worker (`npm run cf:rollback`), so the
+// It is deployed as a new version of the Worker pickleball-certificate-authenticator (`npm run cf:rollback`), so the
 // domain, DNS records and certificates stay on Cloudflare and nothing at DigitalOcean has
 // to change. To return to the Cloudflare build, deploy it again or roll back to its
-// version (migration/CUTOVER-RUNBOOK.md section 4).
+// version (migration/CUTOVER-RUNBOOK.md section 5).
 export default {
 	async fetch(request, env) {
 		const incoming = new URL(request.url);
